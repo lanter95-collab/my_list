@@ -199,6 +199,8 @@ dialog input[type=checkbox]{width:18px;height:18px;flex:none}
 @media (prefers-color-scheme: dark){:root{--packblue:#8ccbff}}
 .pack .row.done .txt,.pack .row.done .qty{color:var(--packblue);text-decoration:none}
 .pack .row.done .txt{font-weight:500}
+/* detailing：打勾不加刪除線，字色維持原本的已完成顏色 */
+.nostrike .row.done .txt{text-decoration:none}
 .toolbar{flex-wrap:wrap;row-gap:6px}
 .toolbar .undo{width:40px;padding:0;font-size:18px}
 .utoast{position:fixed;left:50%;transform:translateX(-50%);z-index:85;display:flex;align-items:center;gap:12px;background:var(--ink);color:var(--bg);padding:8px 8px 8px 14px;border-radius:12px;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.3);max-width:92vw}
@@ -950,6 +952,7 @@ function render(){
   }
   app.classList.toggle('tall', !!(view && kindOf(group(view)) !== 'plain'));
   app.classList.toggle('pack', !!(view && isPack(group(view))));
+  app.classList.toggle('nostrike', !!(view && /detailing/.test(norm(group(view).name))));
   refocus = false;
   if(ui.view !== view){ ui.view = view; saveUI(); }
   if(view && (ui.t || {})[view] !== addTarget){ ui.t = ui.t || {}; ui.t[view] = addTarget; saveUI(); }
