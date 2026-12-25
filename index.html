@@ -377,6 +377,8 @@ input.e-need{color:var(--needpurple);font-weight:500}
   #pv .pv-scroll{overflow:visible!important;padding:0!important;background:#fff!important}
   #pv .pv-sheet{zoom:1!important;width:auto!important;padding:0!important;margin:0!important;box-shadow:none!important}
 }
+/* 🟢 確認按鈕縮小 */
+.addbar .in .btn.plus{width:34px;height:34px;font-size:15px}
 </style>
 </head>
 <body>
@@ -749,8 +751,7 @@ function addItems(key, raw, qtyRaw, extra){
   const tr = key === 'root' ? null : findIn(g.items, key);
   const target = key === 'root' ? g.items : (tr && isSub(tr.it) ? tr.it.items : null);
   if(!target) return;
-  const multi = /\r?\n/.test(raw);                     // 多行貼上：只用換行分隔（名稱裡的頓號不會被拆開）
-  const parts = (multi ? raw.split(/\r?\n/) : raw.split(/、|，|,/)).map(x => x.trim()).filter(Boolean);
+  const parts = [raw.replace(/\s*[\r\n]+\s*/g, ' ').trim()].filter(Boolean);   // 一次輸入就是一筆，不依頓號、逗號或換行拆分
   if(!parts.length) return;
   let added = 0; const dup = [];
   parts.forEach(p => {
@@ -1240,6 +1241,27 @@ function tripBar(g){
   return box;
 }
 
+/* ---------- ❓ 功能說明（依群組類型只列出用得到的；新增功能時記得一起更新） ---------- */
+function openHelp(g){
+  const pack = isPack(g), kind = kindOf(g);
+  const sec = (title, lines) => [el('p', {}, el('b', {}, title)),
+    el('ul', { style: 'margin:0 0 10px;padding-left:1.2em;font-size:14px;line-height:1.7' }, lines.map(t => el('li', {}, t)))];
+  openDialog((f, close) => {
+    f.append(el('h2', {}, `「${g.name}」可以用的功能`),
+      ...sec('新增與分組', ['下方輸入內容，按 🟢 或 Enter 新增', '🗂️ 建立小群組；選單先選某個小群組再建，就是小小群組',
+        ...(kind === 'money' ? ['可填日期、金額、數量'] : kind === 'todo' ? ['可填日期'] : ['可填數量'])]),
+      ...sec('清單操作', ['勾選框點一下依序切換：打勾 → 灰底（不帶）→ 空白', '最左上的大勾選框：全選／全部取消',
+        '文字點兩下（手機：按住再放開）修改', '長按拖曳（電腦直接拖）：排序、拖進或拖出小群組',
+        '🔃 搬移模式：勾選多個項目一次搬移（有小群組才會出現）', '☁️ 上傳照片', '− 刪除，▾ ▸ 收合／展開小群組', '↶ 復原上一個動作',
+        ...(kind === 'money' ? ['點小群組編號：隱藏勾選框（表示已買齊）'] : [])]),
+      ...(pack ? sec('露營／旅遊專用', ['📝 MEMO 備忘', '🆕 新增一頁：複製清單，全部恢復未勾選', '小群組的 ↑ ↓：上下移一格',
+        '工具列 ⋯：💾 儲存、📥 匯入、♻️ 清空勾選、🧹 重整、📄 生成網頁、全部展開／收合、只看未準備'])
+        : sec('匯入', ['📥 從 txt 檔匯入（每行「名稱╳數量」）'])),
+      ...sec('群組設定', ['右上角 ⋯：改名稱、同步代碼、欄位類型、小群組編號前綴、刪除群組']),
+      el('div', { class: 'acts' }, el('button', { class: 'btn', type: 'button', onclick: close }, '知道了')));
+  });
+}
+
 function renderGroup(app, g){
   if(moveMode && !g.items.some(isSub)){ moveMode = false; moveSel = new Set(); }
   const { done, total } = counts(g), chk = checkables(g), all = chk.length > 0 && chk.every(x => stateOf(x) === 1);
@@ -1259,8 +1281,9 @@ function renderGroup(app, g){
   const top = el('div', { class: 'gtop' });
   const backBtn = el('button', { class: 'icon-btn', onclick: () => goto(null), 'aria-label': '返回' }, '‹');
   const moreBtn = el('button', { class: 'icon-btn', onclick: () => openGroupMenu(g), 'aria-label': '群組選項' }, '⋯');
+  const helpBtn = el('button', { class: 'icon-btn', onclick: () => openHelp(g), title: '功能說明', 'aria-label': '功能說明' }, '❓');
   const pk = isPack(g) && !g.locked;            // 露營／旅遊：標題旁多一塊照片區
-  if(!pk) top.append(el('header', {}, backBtn, title, groupBadge(g), moreBtn));
+  if(!pk) top.append(el('header', {}, backBtn, title, groupBadge(g), helpBtn, moreBtn));
 
   if(g.locked){ app.append(top, lockPanel(g)); return; }
   const mb = checkBox(0); if(all) mb.classList.add('blue');
@@ -1283,7 +1306,7 @@ function renderGroup(app, g){
     gh.append(el('div', { class: 'gtgrid' },
       el('header', { class: 'gt-a' }, backBtn, title),
       coverBox(g),
-      el('div', { class: 'gt-b' }, groupBadge(g), moreBtn),
+      el('div', { class: 'gt-b' }, groupBadge(g), helpBtn, moreBtn),
       el('div', { class: 'toolbar gt-c' }, tbtns),
       el('div', { class: 'gt-d' }, sumEl)),
       tripRow(g));                                                                       // 活動標題列也包在背景裡
@@ -1457,10 +1480,11 @@ function buildAddBar(g){
   if(sel) sel.addEventListener('change', () => { addTarget = sel.value; paint(); });
   ok.addEventListener('click', go);
   [name, qty, date, amt].forEach(i => i && i.addEventListener('keydown', e => { if(e.key === 'Enter' && !e.isComposing) go(); }));
-  name.addEventListener('paste', e => {
-    if(subMode) return;
+  name.addEventListener('paste', e => {                // 貼上多行：併成同一筆，先留在欄位裡，按 🟢 才新增
     const t = (e.clipboardData || window.clipboardData).getData('text');
-    if(t.includes('\n')){ e.preventDefault(); refocus = true; addItems(addTarget || 'root', t, ''); }
+    if(!/[\r\n]/.test(t)) return;
+    e.preventDefault();
+    name.setRangeText(t.trim().replace(/\s*[\r\n]+\s*/g, ' '), name.selectionStart, name.selectionEnd, 'end');
   });
   function fitSel(){                                   // 選單寬度剛好符合目前選到的文字
     if(!sel) return;
