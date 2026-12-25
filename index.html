@@ -389,6 +389,13 @@ input.e-need{color:var(--needpurple);font-weight:500}
   .addbar .in.hasd .a-amt,.addbar .in.hasd .a-qty{order:4}
   .addbar .in.hasd .btn.plus{order:5}
 }
+/* 手機版（一般清單＋有小群組）：「數量」移到搬移按鈕右邊，內容欄加長（電腦版不變） */
+@media (max-width:559px){
+  .addbar .in.two .a-qty{order:1;flex:0 0 76px;width:76px}
+  .addbar .in.two .brk{order:2}
+  .addbar .in.two .a-name{order:3;flex:1 1 0}
+  .addbar .in.two .btn.plus{order:4}
+}
 </style>
 </head>
 <body>
@@ -1523,7 +1530,7 @@ function buildAddBar(g){
   kids.push(name);
   if(hasD){ kids.push(brk(), date); if(amt) kids.push(amt); if(qty) kids.push(qty); } else kids.push(qty);
   kids.push(ok);
-  return el('div', { class: 'addbar' }, el('div', { class: 'in' + (hasD ? ' hasd' : '') }, kids));
+  return el('div', { class: 'addbar' }, el('div', { class: 'in' + (hasD ? ' hasd' : sel ? ' two' : '') }, kids));
 }
 
 /* ---------- 匯入 txt（每行「名稱╳數量」，追加到後面，不覆蓋原有內容） ---------- */
