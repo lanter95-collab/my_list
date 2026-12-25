@@ -379,6 +379,16 @@ input.e-need{color:var(--needpurple);font-weight:500}
 }
 /* 🟢 確認按鈕縮小 */
 .addbar .in .btn.plus{width:34px;height:34px;font-size:15px}
+/* 🟢 只留綠色圓形，不要藍色方形底 */
+.addbar .in .btn.plus{background:transparent;border:0;box-shadow:none;width:30px;padding:0;font-size:22px}
+/* 手機版：「日期」與「輸入清單內容」位置對調（電腦版不變） */
+@media (max-width:559px){
+  .addbar .in.hasd .a-date{order:1;flex:1 1 0}
+  .addbar .in.hasd .brk{order:2}
+  .addbar .in.hasd .a-name{order:3;flex:2.4 1 0}
+  .addbar .in.hasd .a-amt,.addbar .in.hasd .a-qty{order:4}
+  .addbar .in.hasd .btn.plus{order:5}
+}
 </style>
 </head>
 <body>
@@ -1513,7 +1523,7 @@ function buildAddBar(g){
   kids.push(name);
   if(hasD){ kids.push(brk(), date); if(amt) kids.push(amt); if(qty) kids.push(qty); } else kids.push(qty);
   kids.push(ok);
-  return el('div', { class: 'addbar' }, el('div', { class: 'in' }, kids));
+  return el('div', { class: 'addbar' }, el('div', { class: 'in' + (hasD ? ' hasd' : '') }, kids));
 }
 
 /* ---------- 匯入 txt（每行「名稱╳數量」，追加到後面，不覆蓋原有內容） ---------- */
