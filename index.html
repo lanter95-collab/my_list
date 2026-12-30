@@ -414,6 +414,11 @@ input.e-need{color:var(--needpurple);font-weight:500}
   .addbar .in.two .a-name{order:3;flex:1 1 0}
   .addbar .in.two .btn.plus{order:4}
 }
+/* 🛒 要購買：粗體紅字；格子點擊範圍加大 */
+.pack .row.buy .txt{color:#d81e1e;font-weight:700}
+:where(:root[data-theme="dark"]) .pack .row.buy .txt{color:#ff6b5e}
+.pack .row>.box{position:relative}
+.pack .row>.box::after{content:"";position:absolute;inset:-9px -7px}
 </style>
 </head>
 <body>
@@ -766,7 +771,7 @@ function openJoin(){
 const norm = x => String(x || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const groupNameTaken = (name, exceptId) => state.groups.some(x => x.id !== exceptId && norm(x.name) === norm(name));
 const subNameTaken = (g, name, exceptId, arr) => (arr || g.items).some(x => isSub(x) && x.id !== exceptId && norm(x.name) === norm(name));   // 同一層不可重名
-const itemNameTaken = (g, name, exceptId) => leavesOf(g.items).some(c => !isSub(c) && c.id !== exceptId && norm(c.text) === norm(name));
+const itemNameTaken = (g, name, exceptId) => leavesOf(g.items).some(c => !isSub(c) && !c.ref && c.id !== exceptId && norm(c.text) === norm(name));
 function addGroup(name){ name = name.trim(); if(!name) return; if(groupNameTaken(name)){ toast(`已有同名群組「${name}」（大小寫視為相同）`); return; } state.groups.push({ id: uid(), name, items: [], nameT: Date.now() }); commit(); reconcileIndex(); }
 function renameGroup(id, name){ name = name.trim(); const g = group(id); if(g && name && norm(name) !== norm(g.name) && groupNameTaken(name, id)){ toast(`已有同名群組「${name}」，名稱未更改`); return; } if(g && name){ g.name = name; g.nameT = Date.now(); commit(g); reconcileIndex(); } }
 function deleteGroup(id){ stopListen(id); state.groups = state.groups.filter(g => g.id !== id); state.deleted = [...(state.deleted || []), id]; view = null; commit(); reconcileIndex(); }
@@ -836,7 +841,33 @@ function addSub(name){
   toast(`已建立「${name}」，接著新增的項目會放進去`);
   commit();
 }
-function toggleItem(id){ const r = find(group(view), id); if(r){ pushUndo(); setState(r.it, (stateOf(r.it) + 1) % 3); commit(); } }   // 空 → 綠勾 → 灰（不帶）→ 空
+/* ---------- 🛒 購買清單（露營／旅遊）：原項目 buy=true（紅字）；購買群組裡放一筆 ref 指向它的項目 ---------- */
+const buySub = g => flatSubs(g).map(o => o.s).find(x => x.name.replace(/\s/g, '').includes('購買'));
+function dropMirrors(g, dead){ allNodes(g.items).filter(isSub).map(x => x.items).concat([g.items]).forEach(arr => {
+  for(let i = arr.length - 1; i >= 0; i--) if(arr[i].ref && dead(arr[i].ref)) arr.splice(i, 1); }); }
+function toggleBuy(id){
+  const g = group(view), r = g && find(g, id); if(!r) return;
+  const it = r.it;
+  if(it.ref) return;                                   // 購買群組裡集中來的項目：用勾選框或 − 處理
+  if(it.buy){ delete it.buy; dropMirrors(g, ref => ref === id); }
+  else {
+    it.buy = true;
+    let b = buySub(g);
+    if(!b){ b = { id: uid(), name: '🔸🛒購 買🔸', items: [] }; g.items.unshift(b); }
+    if(!leavesOf(b.items).some(x => x.id === id)){ dropMirrors(g, ref => ref === id); b.items.push({ id: uid(), ref: id, text: it.text, qty: '', done: false }); }
+  }
+  commit();
+}
+function toggleItem(id){
+  const g = group(view), r = find(g, id); if(!r) return;
+  pushUndo();
+  const o = r.it.ref && find(g, r.it.ref);
+  if(o){                                                // 購買群組裡打勾＝已買到，原項目恢復原色
+    const bought = stateOf(r.it) !== 1; setState(r.it, bought ? 1 : 0);
+    if(bought) delete o.it.buy; else o.it.buy = true;
+  } else setState(r.it, (stateOf(r.it) + 1) % 3);
+  commit();
+}   // 空 → 綠勾 → 灰（不帶）→ 空
 /* ---------- 復原（只針對打勾；輸入的內容、搬移位置等不記錄） ---------- */
 const undoStack = [];            // 只存在目前畫面，最多 6 筆，重新整理後清空
 function pushUndo(){
@@ -851,7 +882,10 @@ function undoLast(){
   let k = -1; for(let i = undoStack.length - 1; i >= 0; i--) if(undoStack[i].gid === g.id){ k = i; break; }
   if(k < 0){ toast('沒有可以復原的動作'); return; }
   const [e] = undoStack.splice(k, 1);
-  e.items.forEach(rec => { const r = find(g, rec.id); if(r) setState(r.it, rec.st); });
+  e.items.forEach(rec => { const r = find(g, rec.id); if(!r) return;
+    const o = r.it.ref && stateOf(r.it) !== rec.st && find(g, r.it.ref);
+    if(o){ if(rec.st === 0) o.it.buy = true; else delete o.it.buy; }
+    setState(r.it, rec.st); });
   if(e.order) restoreOrder(g, e.order);
   hideUndoToast(); commit(); toast('已復原');
 }
@@ -929,7 +963,12 @@ function setAll(v){
 }
 function removeById(id){
   const g = group(view); const r = find(g, id);
-  if(r){ r.arr.splice(r.arr.indexOf(r.it), 1); commit(); }
+  if(r){
+    const o = r.it.ref && find(g, r.it.ref); if(o) delete o.it.buy;       // 只刪購買清單那筆，原項目保留
+    r.arr.splice(r.arr.indexOf(r.it), 1);
+    dropMirrors(g, ref => !find(g, ref));
+    commit();
+  }
 }
 function toggleFold(id){ const r = find(group(view), id); if(r){ r.it.collapsed = !r.it.collapsed; commit(); } }
 
@@ -1147,7 +1186,8 @@ function newPage(g){
   const o = ensurePages(gg);
   stashLive(gg, o);
   const clone = JSON.parse(JSON.stringify(gg.items));
-  allNodes(clone).forEach(x => setState(x, 0));
+  allNodes(clone).forEach(x => { setState(x, 0); delete x.buy; });
+  dropMirrors({ items: clone }, () => true);
   const nid = uid();
   o.pages.unshift({ id: nid });                 // 新的一頁排在選單最上面
   gg.items = clone; o.curId = nid; delete o.tripTitle; delete o.notes; delete o.cover;
@@ -1288,7 +1328,7 @@ function openHelp(g){
       ...sec('新增與分組', ['下方輸入內容，按 🟢 或 Enter 新增', '🗂️ 建立小群組；選單先選某個小群組再建，就是小小群組',
         ...(kind === 'money' ? ['可填日期、金額、數量'] : kind === 'todo' ? ['可填日期'] : ['可填數量'])]),
       ...sec('清單操作', ['勾選框點一下依序切換：打勾 → 灰底（不帶）→ 空白', '最左上的大勾選框：全選／全部取消',
-        '文字點兩下（手機：按住再放開）修改', '長按拖曳（電腦直接拖）：排序、拖進或拖出小群組',
+        ...(pack ? ['只有點格子才會打勾；點名稱＝紅字（要購買），並集中到「🛒購買」小群組，再點一下取消', '在「🛒購買」打勾＝已買到，原項目恢復原色；按 − 只從購買清單移除'] : []), '文字點兩下（手機：按住再放開）修改', '長按拖曳（電腦直接拖）：排序、拖進或拖出小群組',
         '🔃 搬移模式：勾選多個項目一次搬移（有小群組才會出現）', '☁️ 上傳照片', '− 刪除，▾ ▸ 收合／展開小群組', '↶ 復原上一個動作',
         ...(kind === 'money' ? ['點小群組編號：隱藏勾選框（表示已買齊）'] : [])]),
       ...(pack ? sec('露營／旅遊專用', ['📝 MEMO 備忘', '🆕 新增一頁：複製清單，全部恢復未勾選', '小群組的 ↑ ↓：上下移一格',
@@ -2001,19 +2041,29 @@ function itemRow(it, n, hideBox){
   const gm = group(view), kd = kindOf(gm), metas = [];
   if(kd !== 'plain' && it.date) metas.push(el('span', { class: 'meta' }, it.date));
   if(kd === 'money' && it.amt !== undefined && it.amt !== '') metas.push(el('span', { class: 'meta' }, fmtAmt(it.amt)));
+  const origin = it.ref ? (find(gm, it.ref) || {}).it : null;
+  const red = origin ? (origin.buy && !it.done) : it.buy;
   const st = stateOf(it), showDone = st === 1 && !hideBox, cb = checkBox(hideBox ? 0 : (moveMode ? (st === 2 ? 2 : 0) : st));
   if(moveMode && !hideBox){ if(st === 1) cb.classList.add('locked'); else if(st === 0 && moveSel.has(it.id)) cb.classList.add('sel'); }
   if(hideBox) cb.style.visibility = 'hidden';
-  const row = el('div', { class: 'row' + (showDone ? ' done on' : ''), 'data-unit': it.id, role: hideBox ? null : 'checkbox', 'aria-checked': hideBox ? null : (st === 1 ? 'true' : st === 2 ? 'mixed' : 'false'), tabindex: '0' },
+  const row = el('div', { class: 'row' + (showDone ? ' done on' : '') + (red && isPack(gm) ? ' buy' : ''), 'data-unit': it.id, role: hideBox ? null : 'checkbox', 'aria-checked': hideBox ? null : (st === 1 ? 'true' : st === 2 ? 'mixed' : 'false'), tabindex: '0' },
     cb,
     el('span', { class: 'num' }, n + '.'),
-    el('span', { class: 'txt' }, it.text, metas, picBtn(it)),
+    el('span', { class: 'txt' }, origin ? origin.text : it.text, metas, picBtn(it)),
     el('span', { class: 'qty' }, qtyNodes(it, kd)),
     el('button', { class: 'mini del', 'aria-label': '刪除 ' + it.text, onclick: e => { e.stopPropagation(); if(blocked()) return; askDelete(`刪除「${it.text}」？`, '刪除後無法復原。', () => removeById(it.id)); } }, '−'));
   const act = () => { if(hideBox) return; if(moveMode){ if(stateOf(it) === 0) toggleSelItem(it.id); } else toggleItem(it.id); };   // 搬移模式：只能選「沒打勾」的
   row.addEventListener('click', e => {
     if(blocked() || e.target.closest('.del,.pic')) return;
     const t = e.target.closest('.txt,.qty');
+    if(isPack(gm) && !moveMode){                         // 露營／旅遊：只有點格子才打勾；點名稱＝標記要購買
+      if(e.target.closest('.box')) act();
+      else if(t && !origin){
+        const field = e.target.closest('.q-need') ? 'need' : t.classList.contains('qty') ? 'qty' : 'text';
+        tapText(it.id, field === 'text' ? () => toggleBuy(it.id) : () => {}, () => { editing = { id: it.id, field }; render(); });
+      }
+      return;
+    }
     if(t){
       const field = e.target.closest('.q-need') ? 'need' : t.classList.contains('qty') ? 'qty' : 'text';
       tapText(it.id, act, () => { editing = { id: it.id, field }; render(); });
@@ -2054,8 +2104,9 @@ function subBlock(s, n, depth = 0, parentHide = false, num = ''){
     head.addEventListener('click', e => {
       if(blocked() || e.target.closest('.mini,.pic,.pbtn')) return;
       if(e.target.closest('.ncheck')){ toggleNoCheck(s.id); return; }
+      if(isPack(gv) && !moveMode && !e.target.closest('.box,.txt')) return;
       if(e.target.closest('.txt')){
-        tapText(s.id, hact, () => { editing = { id: s.id, field: 'text' }; render(); });
+        tapText(s.id, isPack(gv) && !moveMode ? () => {} : hact, () => { editing = { id: s.id, field: 'text' }; render(); });
         return;
       }
       hact();
