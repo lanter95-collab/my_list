@@ -597,6 +597,9 @@ function listen(g){
         cur.items = data.items; if(data.opts) cur.opts = data.opts; cur.updatedAt = ru; saveLocal();
         if(!editing) render();
       } else if(ru < lu && !cache){ pushNow(cur.id); return; }
+      else if(ru === lu && data.opts && JSON.stringify(cur.opts || {}) !== JSON.stringify(data.opts)){   // 同一版本但頁面資料沒載到（舊版解鎖的問題）→ 補回
+        cur.opts = data.opts; saveLocal(); if(!editing) render();
+      }
       if(!data.gid && !cache){ pushNow(cur.id); return; }          // 舊資料補上群組識別
       if(!cache) setG(cur.id, 'on');
     }, err => { console.error(err); setG(g.id, 'err'); });
@@ -703,7 +706,7 @@ async function unlockWithCode(g, code){
     let d; try{ d = JSON.parse(snap.data().json); }catch(e){}
     if(!d || !Array.isArray(d.items)){ toast('這個代碼的資料格式不符'); return; }
     if(d.gid && d.gid !== g.id){ toast('這個代碼不是這個群組的'); return; }
-    g.code = code; g.locked = false; g.items = d.items; g.updatedAt = snap.data().updatedAt || Date.now();
+    g.code = code; g.locked = false; g.items = d.items; if(d.opts) g.opts = d.opts; g.updatedAt = snap.data().updatedAt || Date.now();
     saveLocal(); listen(g); render(); toast('已解鎖');
   }catch(e){ console.error(e); toast('連線失敗，請檢查網路或 Firestore 設定'); }
 }
@@ -753,7 +756,7 @@ function openJoin(){
         if(!ex && d.name && groupNameTaken(d.name)){ toast(`這台裝置已有同名群組「${d.name}」，請先把它改名再加入`); return; }
         if(ex && ex.locked){ unlockWithCode(ex, c); return; }
         if(ex){ toast('這個群組已在這台裝置上'); return; }
-        const ng = { id: d.gid || uid(), name: d.name || '同步群組', items: d.items, code: c, updatedAt: snap.data().updatedAt || Date.now(), nameT: Date.now(), revive: true };
+        const ng = { id: d.gid || uid(), name: d.name || '同步群組', items: d.items, opts: d.opts || {}, code: c, updatedAt: snap.data().updatedAt || Date.now(), nameT: Date.now(), revive: true };
         state.groups.push(ng); saveLocal(); listen(ng); render(); toast(`已加入「${ng.name}」`); reconcileIndex();
       }catch(e){ console.error(e); toast('連線失敗，請檢查網路或 Firestore 設定'); }
     };
