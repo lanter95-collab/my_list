@@ -545,6 +545,48 @@ function parseAmt(v){             // '' = 沒填；null = 不是數字
 const fmtAmt = v => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const cleanQty = v => { const s = String(v ?? '').replace(/\D/g, '').slice(0, 5); return s === '' ? '' : Number(s); };
 
+/* ---------- 露營／旅遊：自動備份（只存在這台裝置，每個群組最多 5 份） ---------- */
+const BAK_KEY = id => 'mylists-bak-' + id;
+const readBak = id => { try{ return JSON.parse(localStorage.getItem(BAK_KEY(id))) || []; }catch(e){ return []; } };
+function backup(g, why){
+  if(!g || !isPack(g) || g.locked) return;
+  if(!(g.items || []).length && !(g.opts && g.opts.pages)) return;
+  const body = JSON.stringify({ items: g.items, opts: g.opts || {} });
+  let list = readBak(g.id);
+  if(list.some(b => b.body === body)){ if(list.length > 5) try{ localStorage.setItem(BAK_KEY(g.id), JSON.stringify(list.slice(0, 5))); }catch(e){} return; }
+  list.unshift({ t: Date.now(), why, body });
+  list = list.slice(0, 5);
+  while(list.length > 1 && JSON.stringify(list).length > 500000) list.pop();   // 每個群組的備份總量上限約 50 萬字元
+  while(list.length){
+    try{ localStorage.setItem(BAK_KEY(g.id), JSON.stringify(list)); return; }catch(e){ list.pop(); }   // 空間不足就丟最舊的
+  }
+}
+const pageCount = o => (o && o.pages) ? o.pages.length : 1;
+function openBackups(g){
+  openDialog((f, close) => {
+    const list = readBak(g.id);
+    f.append(el('h2', {}, '自動備份'));
+    if(!list.length) f.append(el('p', {}, '目前還沒有備份。'));
+    list.forEach(b => {
+      let d; try{ d = JSON.parse(b.body); }catch(e){ return; }
+      const titles = d.opts.pages
+        ? d.opts.pages.map(r => (r.id === d.opts.curId ? d.opts.tripTitle : r.title) || '（未命名）')
+        : [d.opts.tripTitle || '（未命名）'];
+      f.append(el('p', {}, `${new Date(b.t).toLocaleString('zh-TW')}　${b.why}　共 ${pageCount(d.opts)} 頁：${titles.join('、')}`),
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => { close(); setTimeout(() =>
+          askDelete('還原這份備份？', '目前這個群組的所有頁面、清單與 MEMO 會換成這份備份的內容。目前的內容也會先自動備份。', () => {
+            const gg = group(g.id); if(!gg) return;
+            backup(gg, '還原前');
+            gg.items = d.items; gg.opts = d.opts;
+            for(let i = undoStack.length - 1; i >= 0; i--) if(undoStack[i].gid === gg.id) undoStack.splice(i, 1);
+            moveMode = false; moveSel = new Set(); addTarget = ''; editing = null;
+            commit(gg); toast('已還原');
+          }, '還原'), 30); } }, '還原這份'));
+    });
+    f.append(el('div', { class: 'acts' }, el('button', { class: 'btn', type: 'button', onclick: close }, '關閉')));
+  });
+}
+
 /* ---------- 同步（每個群組各自一組代碼；有代碼才會上雲端） ---------- */
 const configured = () => !!(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId);
 const unsubs = {}, timers = {}, gstat = {};
@@ -593,7 +635,13 @@ function listen(g){
       try{ data = JSON.parse(remote.json); }catch(e){ setG(cur.id, 'err'); return; }
       if(!data || !Array.isArray(data.items)){ setG(cur.id, 'err'); return; }
       const ru = remote.updatedAt || 0, lu = cur.updatedAt || 0;
+      if(cur.opts && cur.opts.pages && !(data.opts && data.opts.pages)){     // 雲端被舊版程式蓋掉、少了其他頁面 → 保留本機並補傳
+        backup(cur, '雲端缺少頁面');
+        if(!cache){ cur.updatedAt = Math.max(Date.now(), ru + 1); saveLocal(); pushNow(cur.id); }
+        return;
+      }
       if(ru > lu){
+        backup(cur, '同步覆蓋前');
         cur.items = data.items; if(data.opts) cur.opts = data.opts; cur.updatedAt = ru; saveLocal();
         if(!editing) render();
       } else if(ru < lu && !cache){ pushNow(cur.id); return; }
@@ -706,7 +754,7 @@ async function unlockWithCode(g, code){
     let d; try{ d = JSON.parse(snap.data().json); }catch(e){}
     if(!d || !Array.isArray(d.items)){ toast('這個代碼的資料格式不符'); return; }
     if(d.gid && d.gid !== g.id){ toast('這個代碼不是這個群組的'); return; }
-    g.code = code; g.locked = false; g.items = d.items; if(d.opts) g.opts = d.opts; g.updatedAt = snap.data().updatedAt || Date.now();
+    backup(g, '解鎖前'); g.code = code; g.locked = false; g.items = d.items; if(d.opts) g.opts = d.opts; g.updatedAt = snap.data().updatedAt || Date.now();
     saveLocal(); listen(g); render(); toast('已解鎖');
   }catch(e){ console.error(e); toast('連線失敗，請檢查網路或 Firestore 設定'); }
 }
@@ -717,7 +765,7 @@ async function attachCode(g, code){
   try{
     const snap = await ensureDb().collection('checklists').doc(code).get();
     const go = replace => {
-      stopListen(g.id); g.code = code;
+      backup(g, '連結代碼前'); stopListen(g.id); g.code = code;
       g.updatedAt = replace ? 0 : (g.updatedAt || Date.now());
       saveLocal(); listen(g); render(); toast('已開始同步');
     };
@@ -1419,6 +1467,7 @@ function openToolMenu(g){
     f.append(el('h2', {}, '更多功能'),
       el('div', { class: 'tm-grid' },
         item('💾', '儲存', () => saveJson(g)),
+        item('🕘', '自動備份', () => openBackups(g)),
         item('📥', '匯入', () => pickJsonImport(g)),
         item('♻️', '清空勾選', () => clearChecks(g)),
         item('🧹', '重整', tidyGroup, moveMode),
@@ -2325,6 +2374,7 @@ window.addEventListener('scroll', () => {
   scrollT = setTimeout(() => { ui.y = ui.y || {}; ui.y[view || 'home'] = Math.round(window.scrollY); saveUI(); }, 150);
 }, { passive: true });
 window.addEventListener('pagehide', () => { ui.y = ui.y || {}; ui.y[view || 'home'] = Math.round(window.scrollY); saveUI(); });
+state.groups.forEach(g => backup(g, '開啟時'));      // 一定要在同步之前
 state.groups.forEach(g => { if(g.code) listen(g); });
 startIndex();
 </script>
